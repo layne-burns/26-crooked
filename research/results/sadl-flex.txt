@@ -1,0 +1,46 @@
+== check_sadl.py
+SADL receiving keys: {'bonus_rec_te': 0.5, 'def_st_fum_rec': 1.0, 'fum_rec': 2.0, 'fum_rec_td': 6.0, 'idp_fum_rec': 3.0, 'rec': 1.0, 'rec_2pt': 2.0, 'rec_td': 6.0, 'rec_yd': 0.1, 'st_fum_rec': 1.0}
+1. week-16 TE lines with catches: 117 | carrying bonus_rec_te: 117 | example: {'rec': 6.78, 'bonus_rec_te': 6.78, 'rec_yd': 66.16}
+
+2. real spread / stated spread in SADL points (1.00 = right), players projected 5 or more:
+season     2021   2022   2023   2024   2025   2026
+flex_pos                                          
+RB        1.075  1.022  1.014  0.983  0.998  0.954
+TE        1.034  1.128  1.116  1.177  1.105  1.070
+WR        1.009  1.034  1.060  1.087  1.012  1.042
+  all seasons: {'RB': 1.011, 'TE': 1.104, 'WR': 1.041}
+  below the floor / inside / above the ceiling (aim 20/60/20): {'RB': (np.float64(20.6), np.float64(58.2), np.float64(21.2)), 'TE': (np.float64(24.4), np.float64(53.8), np.float64(21.8)), 'WR': (np.float64(23.9), np.float64(55.1), np.float64(20.9))}
+  refit on 2024-25 in SADL points (a, b): {'RB': [3.38, 3.98], 'TE': [3.8, 4.62], 'WR': [4.19, 4.43]}
+
+3. blend - Sleeper alone, within a position, SADL points:
+  RB best 50: +0.0016 +/- 0.0051 (94 weeks) by season {2021: 0.015, 2022: -0.007, 2023: 0.002, 2024: -0.0, 2025: -0.003, 2026: 0.002}
+  WR best 70: +0.0112 +/- 0.0050 (94 weeks) by season {2021: 0.016, 2022: 0.014, 2023: 0.016, 2024: 0.01, 2025: 0.009, 2026: 0.002}
+  TE best 26: +0.0071 +/- 0.0088 (94 weeks) by season {2021: 0.002, 2022: 0.004, 2023: 0.01, 2024: 0.016, 2025: 0.006, 2026: 0.006}
+
+== te_range.py
+A. real / stated spread, players projected 5+, line fitted on the other five seasons:
+  RB: {2021: 1.071, 2022: 1.015, 2023: 1.0, 2024: 0.968, 2025: 0.983, 2026: 0.939} | six-season line a 3.73, b 4.09
+  WR: {2021: 0.962, 2022: 0.989, 2023: 1.022, 2024: 1.046, 2025: 0.964, 2026: 1.002} | six-season line a 5.38, b 4.34
+  TE: {2021: 0.955, 2022: 1.044, 2023: 1.03, 2024: 1.094, 2025: 1.022, 2026: 0.984} | six-season line a 3.50, b 4.48
+
+B. mean (result - number) by position, +/- 2 SE by week:
+  RB: Sleeper +0.06 +/- 0.21 | blend as built +0.02 | bonus handled +0.13 | mean shift -0.11
+  WR: Sleeper -0.27 +/- 0.22 | blend as built -0.33 | bonus handled -0.19 | mean shift -0.13
+  TE: Sleeper -0.07 +/- 0.35 | blend as built +0.55 | bonus handled +0.01 | mean shift +0.54
+
+== second_qb.py
+roster-weeks with a second starting quarterback: 155; without: 25
+he projects above the best leftover RB/WR/TE in 89.0% of them | gap: median +3.9, 10th percentile -0.1, lowest -4.4
+both played (137): he outscored him 67 +/- 7% of the time, by +5.2 +/- 2.0 points a week
+  projected 0 to 3 points above: 43 cases, outscored 56%, mean +1.0
+  projected 3 to 6 points above: 65 cases, outscored 63%, mean +4.4
+  projected 6 to 99 points above: 29 cases, outscored 93%, mean +12.3
+
+== note_numbers.py
+crooked | top 150: {2024: 0.478, 2025: 0.483, 2026: 0.481} | waiver band: {2024: 0.235, 2025: 0.238, 2026: 0.207} | wins at a gap of 1-2, 2-3 points: {(1, 2): np.float64(0.596), (2, 3): np.float64(0.656)}
+sadl | top 150: {2024: 0.468, 2025: 0.467, 2026: 0.474} | waiver band: {2024: 0.252, 2025: 0.268, 2026: 0.254} | wins at a gap of 1-2, 2-3 points: {(1, 2): np.float64(0.591), (2, 3): np.float64(0.64)}
+
+== compare.py (Crooked, old code against new, same responses and clock)
+players 442 442 | same ids: True | players with any different number: 0
+different tags: [('5850', [], [], '->', [], ['Q']), ('8167', [], [], '->', [], ['Q'])]
+page differences: 0

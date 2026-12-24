@@ -8,6 +8,7 @@ folder, then the site is built from it.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import shutil
 import sys
@@ -15,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 REPO, DATA, SITE, W16, NOW, PLAYERS = (Path(a) for a in sys.argv[1:7])
+sys.path.insert(0, str(REPO / "src"))  # the version of the model to run
 
 from sadlidp import flex, storage
 from sadlidp.config import load_config
@@ -69,8 +71,10 @@ status_of = lambda pid: cache.setdefault(pid, player_status(players.get(pid, {})
 assert flex.wanted(cfg["leagues"]["crooked"], league)
 me = next(r for r in rosters if r["owner_id"] == user_id)
 MY_STARTERS = next(m for m in json.loads(saved(NOW, "/matchups/16")) if m["roster_id"] == me["roster_id"])["starters"]
+# until 2026-12-24 the stage took each player's status from the sync; since then it reads today's injury tags itself
+older = {"status_of": status_of} if "status_of" in inspect.signature(flex.run).parameters else {}
 out = flex.run(view, cfg, print, client=Sleeper.client, sleeper=Sleeper(), season=season, week=week, now=now, players=players,
-               status_of=status_of, sched=sched, crosswalk={}, starters=MY_STARTERS, live_stats=None, prewaiver=False)
+               **older, sched=sched, crosswalk={}, starters=MY_STARTERS, live_stats=None, prewaiver=False)
 print("flex stage:", out, "| requests the stage tried:", Sleeper.client.calls)
 build_all(DATA, SITE, cfg, log=print)
 page = storage.read_json(storage.week_dir(base, season, week) / "consensus.json")

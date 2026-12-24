@@ -1,0 +1,832 @@
+From 603a8bb64a6bad4a357be2832912296fc399e652 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 21:27:28 +0000
+Subject: [PATCH] SADL gets its own FLEX tab (D27)
+
+The flex stage built for Crooked now also runs for SADL (`[league] flex = true`):
+RB, WR and TE in SADL's scoring, your best lineup, and who a waiver player would
+replace. SADL's DL, LB, DB and K parts, and every Crooked flex number, are unchanged.
+
+- Superflex: a quarterback who can play keeps the slot; otherwise it counts as a FLEX.
+- Tight-end bonus: expert ranks don't know SADL's extra half point a catch, so they are
+  mapped without it and each player's own projected bonus is added back.
+- SADL has its own range line, fitted in its scoring on 2021-2026.
+- Injury tags come from this sync's projections, not the once-a-day players DB, so a
+  player ruled out on game day is no longer told to start (both leagues).
+- Both leagues share one Sleeper request; the only new one is FantasyPros' full-PPR page.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SFeEUDUhP2VFMa8qifMSZB
+---
+ README.md                                |   2 +-
+ SPEC.md                                  |   6 +-
+ config/sadl.toml                         |   5 +
+ docs/methods-review.md                   |   9 +-
+ docs/research/flex.md                    |  16 +-
+ docs/status.md                           |  19 ++-
+ src/sadlidp/flex/__init__.py             |  43 ++++--
+ src/sadlidp/flex/board.py                |  14 +-
+ src/sadlidp/flex/lineup.py               |  21 ++-
+ src/sadlidp/flex/page.py                 |  12 +-
+ src/sadlidp/positions.py                 |   1 +
+ src/sadlidp/replay.py                    |   3 +-
+ src/sadlidp/site/build.py                |   4 +-
+ src/sadlidp/site/templates/index.html.j2 |   6 +-
+ src/sadlidp/sleeper.py                   |   8 +-
+ src/sadlidp/sync.py                      |  28 ++--
+ tests/unit/test_flex_league.py           |  18 ++-
+ tests/unit/test_flex_lineup.py           |  13 ++
+ tests/unit/test_flex_sadl.py             | 182 +++++++++++++++++++++++
+ tests/unit/test_sync_site.py             |   1 +
+ 20 files changed, 364 insertions(+), 47 deletions(-)
+ create mode 100644 tests/unit/test_flex_sadl.py
+
+diff --git a/README.md b/README.md
+index 637d5b8..2b08ed0 100644
+--- a/README.md
++++ b/README.md
+@@ -4,7 +4,7 @@ Weekly streaming tiers for SADL ("Slow Ass Draft League") on Sleeper: the three
+ 
+ **Page:** https://layne-burns.github.io/SADLidp/
+ 
+-The design and every decision behind it are in [SPEC.md](SPEC.md). A second league (Kusch's Crooked League) has its own page at `/crooked/` for K, DEF and, since 2026-12-24, the offensive FLEX (RB/WR/TE in that league's own scoring; SPEC D27, `src/sadlidp/flex/`). Five IDP sources: two projections (Sleeper's own and the owner's public ESPN league, read logged out) and three rankings (FantasyPros' free weekly expert consensus, RotoBaller's Thursday-morning IDP article and FantasyData's weekly lists, each for DL, LB and DB). Kickers have six sources of their own: three projections (Sleeper, ESPN and CBS) and three rankings (FantasyPros, FantasyData and RotoBaller's weekly kicker article). The two sets are blended, weighted and graded apart, so nothing about kickers can move a DL, LB or DB number. No secrets.
++The design and every decision behind it are in [SPEC.md](SPEC.md). A second league (Kusch's Crooked League) has its own page at `/crooked/` for K and DEF. Since 2026-12-24 both leagues also have an offensive FLEX tab (RB/WR/TE, each in its own league's scoring; SPEC D27, `src/sadlidp/flex/`). Five IDP sources: two projections (Sleeper's own and the owner's public ESPN league, read logged out) and three rankings (FantasyPros' free weekly expert consensus, RotoBaller's Thursday-morning IDP article and FantasyData's weekly lists, each for DL, LB and DB). Kickers have six sources of their own: three projections (Sleeper, ESPN and CBS) and three rankings (FantasyPros, FantasyData and RotoBaller's weekly kicker article). The two sets are blended, weighted and graded apart, so nothing about kickers can move a DL, LB or DB number. No secrets.
+ 
+ ## One-time setup
+ 1. **Settings → Pages → Build and deployment → Source: GitHub Actions.**
+diff --git a/SPEC.md b/SPEC.md
+index 794cd6f..138db8e 100644
+--- a/SPEC.md
++++ b/SPEC.md
+@@ -42,7 +42,7 @@ SADL ("Slow Ass Draft League") is a Sleeper league whose IDP scoring differs fro
+ | D24 | Page order | **Owner decision, 2026-11-17 (the position-first layout, owner-approved).** It amends the page order fixed in §2 and §6.8. The page now runs: header; a **This week** card; a sticky position bar, DL · LB · DB · K, driving one panel per position (**Yours**, then **Available**); then folded sections: Last week, Waiver notes, How to read this page, Sources. The report card moves from the top of the page into Last week. No number, rounding, tier order, odds cap, actionable/reference split or card wording changes. One label does: a tier row's "range a–b (n sources)" becomes "sources say a to b (n)", so "range" means only the floor–ceiling (D19). The page works without JavaScript (§2, §6.8). |
+ | D25 | Team defenses | **Owner request, 2026-11-25** ("we want K and DEF now for Crooked"). DEF is a fifth slot and a third group (`def`), beside IDP and K, under D23's isolation rule: its own players (Sleeper `position` "DEF"; a team defense's Sleeper id is its team code, and it has no `status`, which counts as Active), sources, matching, rank curves, weights record (`"defenses"` in `weights.json`), pool sizes (as K's: 20, top 5, 10 covered) and statistics, so no DL/LB/DB or K number moves. **Scoring:** unchanged; the league scores the one-hot points-allowed tier Sleeper sets for the projected mean (§6.3), and whether expected tier points rank defenses better is the registered test T1 (`docs/status.md` §8). **Sources at launch:** Sleeper projections (`sleeper_def`, its own `position[]=DEF` request) and FantasyPros D/ST ECR (`fp_def`, the same `dst.php` page the D18 signal reads, one request serving both). ESPN, CBS, FantasyData and RotoBaller defenses are declared for later, each after a live probe. **Model:** no form term, no swing model: σ_out,DEF = 5.7 (measured, §6.7). **Roster rule:** as K's (no position limit; roster room decides; a defense on bye is the first drop). **Past weeks:** the two archives are backfilled and untrusted until checked; settled weeks gain DEF results add-only. SADL starts no DEF, so its page never shows one. |
+ | D26 | Leagues | **Owner decision, 2026-11-25:** "own page, league switcher". One consensus, several leagues. Sources, consensus, weights, frozen records and results are computed once, in the primary league's (SADL's) scoring; each league renders its own view: its rosters, waiver pool and tiers, roster panel and suggestions, logs, FAAB line and page. The primary league keeps every path it had (`data/<season>/…`, the site root). An extra league is a `[leagues.<key>]` table (name match or pinned `league_id`, page label) and writes only its own files under `data/leagues/<key>/<season>/`; its page is `site/<key>/`, showing the slots its roster starts (Crooked: K, DEF). **Scoring check:** an extra league is rendered only where its scoring equals the primary league's on every key its groups' lines carry; otherwise it is skipped with a reason (a per-league consensus, needed for offense, is future work). **Failure isolation:** an extra league that fails (Sleeper down, a bad roster) keeps its last page and never touches the primary league's files, page, banners or gate. No Stats page for an extra league yet; its kicker numbers are SADL's. |
+-| D27 | Offensive flex | **Owner request, 2026-12-24** ("include flex for Kusch's league"; its losers bracket punishes the last team, so weeks 16 and 17 count). RB, WR and TE for a league that starts a `FLEX`, **in that league's own scoring**: Crooked pays half a point per reception and no tight-end bonus, SADL a full point and a bonus, so the shared consensus (D26) cannot serve it. **A league-owned stage, not a fourth group:** `SLOTS` and `GROUPS` are unchanged; `src/sadlidp/flex/` runs after the league's page is rendered, only where `[leagues.<key>] flex = true` and its roster has a `FLEX` slot, and writes only under `data/leagues/<key>/<season>/week<NN>/flex/` and into that league's `consensus.json`. **Sources at launch:** Sleeper projections (`sleeper_flex`, its own `position[]=RB&position[]=WR&position[]=TE` request) and FantasyPros' weekly flex ECR (`fp_flex`, the page nearest the league's points per reception): two requests a sync. **Model:** the same steps as §6 (freeze at kickoff, ranks to points, the 60:40 prior, σ floor), no form; swing² = a_pos + b_pos·μ, fitted on Sleeper's 2024 and 2025 archives (`docs/research/flex.md`). **Roster rule:** the lineup with the highest total μ (dedicated slots, then FLEX); a waiver player is a START when he would be in it and would outscore the player he pushes out at `[swap] threshold`; no UPGRADE; roster room decides add or "you choose the drop". **Failure isolation:** a flex failure costs the FLEX tab alone. Every SADL and shared file is byte-identical with flex on or off (§10). |
++| D27 | Offensive flex | **Owner request, 2026-12-24** ("include flex for Kusch's league"; its losers bracket punishes the last team, so weeks 16 and 17 count). RB, WR and TE for a league that asks for it, **in that league's own scoring**: Crooked pays half a point per reception and no tight-end bonus, SADL a full point and a bonus, so the shared consensus (D26) cannot serve it. **A league-owned stage, not a fourth group:** `SLOTS` and `GROUPS` are unchanged; `src/sadlidp/flex/` runs after the league's page is rendered, only where the league's config table says `flex = true` and its roster starts an RB, WR, TE or `FLEX`, and writes only under that league's own `<season>/week<NN>/flex/` and into its `consensus.json`. **Sources at launch:** Sleeper projections (`sleeper_flex`, its own `position[]=RB&position[]=WR&position[]=TE` request) and FantasyPros' weekly flex ECR (`fp_flex`, the page nearest the league's points per reception): two requests a sync. **Model:** the same steps as §6 (freeze at kickoff, ranks to points, the 60:40 prior, σ floor), no form; swing² = a_pos + b_pos·μ, fitted on Sleeper's 2024 and 2025 archives (`docs/research/flex.md`). **Roster rule:** the lineup with the highest total μ (dedicated slots, then FLEX); a waiver player is a START when he would be in it and would outscore the player he pushes out at `[swap] threshold`; no UPGRADE; roster room decides add or "you choose the drop". **Failure isolation:** a flex failure costs the FLEX tab alone. Crooked's flex leaves every SADL and shared file byte-identical (§10). **SADL's own tab (owner request, the same day: "easily modifiable for sadl"):** `[league] flex = true`. A `SUPER_FLEX` is the quarterback's while one who can play is in it, or while no lineup is known, and a `FLEX` otherwise; quarterbacks are not ranked. No expert list knows the league's catch bonus (`bonus_rec_*`), so ranks are mapped on the projections without it and each player's own projected bonus is added back. SADL's ranges are its own (`[league.flex_swing]`). SADL's DL, LB, DB and K parts are the same with its flex on or off, and a replayed week is rebuilt without it. Both leagues read one Sleeper answer, so SADL's tab adds one request a sync. **Injury tags** are the ones in that answer: the players DB is read once a day, and on game day it can still call a man questionable who has been ruled out. |
+ 
+ ## 2. Defaults (engineer-chosen; changeable via config or a spec amendment)
+ - **Stack:** Python 3.12, `uv`, `httpx`, `selectolax`, `pydantic`, `jinja2`, `pytest`, `ruff`, and `age` for encryption. No database. Normalized JSON snapshots are committed under `data/`.
+@@ -691,7 +691,7 @@ Tiers are computed over the available pool after §2 filters, locked players rem
+ 
+ **Team defenses and leagues (added 2026-11-25, D25, D26):** `tiers.sigma_floor.DEF=0.75`, `sigma_out.DEF=5.7`, `weights.prior.fp_def=2.0`, `accuracy.untrusted` += `sleeper_def`, `fp_def`, `sources.{sleeper_def, fp_def}.{enabled, archive, late_rows}` (late rows: `sleeper_def`). `leagues.<key>.{names, league_id?, username?, label?, enabled?}` (Crooked: `league_id` pinned for 2026). The DEF pool sizes are constants in `positions.py`. No swing setting applies to DEF.
+ 
+-**Offensive flex (added 2026-12-24, D27):** `leagues.<key>.flex` (default off), `flex.{sigma_out=5.0, lo=-0.84, hi=0.73}`, `flex.swing.{a, b}` per position (RB 1.96 / 4.16, WR 2.82 / 4.21, TE 1.39 / 4.01), `sources.{sleeper_flex, fp_flex}.{enabled, late_rows}` (late rows: `sleeper_flex`). The flex stage reads `tiers.z`, `display.depth`, `swap.threshold`, `censor.M`, `sources.max_source_age_h` and `sources.shrink_guard` as every other position does.
++**Offensive flex (added 2026-12-24, D27):** `league.flex` and `leagues.<key>.flex` (default off; on for both), `flex.{sigma_out=5.0, lo=-0.84, hi=0.73}`, `flex.swing.{a, b}` per position (RB 1.96 / 4.16, WR 2.82 / 4.21, TE 1.39 / 4.01), which `flex_swing.{a, b}` in a league's own table replaces (SADL: RB 3.73 / 4.09, WR 5.38 / 4.34, TE 3.50 / 4.48), `sources.{sleeper_flex, fp_flex}.{enabled, late_rows}` (late rows: `sleeper_flex`). The flex stage reads `tiers.z`, `display.depth`, `swap.threshold`, `censor.M`, `sources.max_source_age_h` and `sources.shrink_guard` as every other position does.
+ 
+ ## 10. Verification
+ - **Unit tests** (pytest, offline fixtures):
+@@ -775,7 +775,7 @@ Tiers are computed over the available pool after §2 filters, locked players rem
+ - **Kicker numbers that are priors, not measurements:** a_K = 0, the σ floor 0.75, z, M = 10, the 60:40 split and the rank priors 2 : 1 : 1. σ_out,K = 5.0 is a level read off past seasons. b_K = 0.85 and the kicker floor and ceiling multipliers (−0.88, 0.87) are measured on past seasons and 2026 weeks 1–10 (§6.7).
+ - **Kicker lists are short and nearly complete,** which the censoring rule wasn't designed for (§5.2). Its effect on kickers is untested, and so is the zero-fill of a kicker Sleeper leaves out with no placeholder.
+ - **The kicker sources have been read from Actions once:** probed from a home connection under a research user agent, read once there by the pipeline's own client, then once from a GitHub runner by the branch's preview sync of 2026-11-17, where all six were `ok` (§10). One week from a runner can't show how often a source challenges or rate-limits one.
+-- **Flex numbers are priors apart from the swing line (added 2026-12-24, D27).** The 60:40 split and equal weights are untested for flex; one season's screen says the experts' ranking adds +0.013 rank correlation to Sleeper's projection (`docs/research/flex.md`). Among waiver-level players the projection's rank correlation with results is about 0.23, and the page says so. Only a plain `FLEX` slot is modelled; there is no UPGRADE, no flex recap, no Stats page, and the FAAB line counts no flex claim. A dual-position player is filed under his first flex position.
++- **Flex numbers are priors apart from the swing line (added 2026-12-24, D27).** The 60:40 split and equal weights are untested for flex; one season's screen says the experts' ranking adds +0.013 rank correlation to Sleeper's projection (`docs/research/flex.md`). Among waiver-level players the projection's rank correlation with results is about 0.23, and the page says so. A `SUPER_FLEX` is read as the quarterback's or as a `FLEX`, never compared: whether your second quarterback beats your best leftover back is not computed. There is no UPGRADE, no flex recap, no Stats page, and the FAAB line counts no flex claim. A dual-position player is filed under his first flex position.
+ 
+ ## 12. Change log
+ - **2026-10-12 · v2:** agreed spec.
+diff --git a/config/sadl.toml b/config/sadl.toml
+index 9c87a9f..6c25737 100644
+--- a/config/sadl.toml
++++ b/config/sadl.toml
+@@ -4,6 +4,11 @@
+ username = "lbburnsy"
+ names = ["SADL", "Slow Ass Draft League"]
+ # league_id = ""            # optional override of the name match (SPEC §4.2)
++flex = true                 # also build its FLEX tab: RB, WR and TE in its own scoring (D27, flex/)
++
++[league.flex_swing]         # its ranges, in place of [flex.swing]: SADL pays a full point a catch and 1.5 to a TE.
++a = { RB = 3.73, WR = 5.38, TE = 3.50 }  # The same fit, on Sleeper's 2021–2026 archives in SADL's scoring. Fitted on
++b = { RB = 4.09, WR = 4.34, TE = 4.48 }  # five seasons, the sixth's real spread was 0.94 to 1.09 times the stated one.
+ 
+ # Extra leagues (D26): each gets its own page (site/<key>/) from the same consensus, showing the slots its roster
+ # starts; its files go under data/leagues/<key>/. It uses [league]'s username unless it names its own.
+diff --git a/docs/methods-review.md b/docs/methods-review.md
+index 066bd08..3d094f0 100644
+--- a/docs/methods-review.md
++++ b/docs/methods-review.md
+@@ -158,8 +158,8 @@ within a team's season, 544 team-games each); the σ floor, the 60:40 split and
+ | T1. Expected points-allowed tier points | Sleeper DEF archives 2024 and 2025, fit on one season, scored on the other | Paired within-week Spearman difference, SE by week | ≥ 2 SE better in both directions, MAE not worse by > 1 SE; owner adopts, never in Crooked's playoffs | **Run 2026-11-25: fails.** Fit 2024 → 2025 (537 team-games, 18 weeks): +0.017 ± 0.011 (t +1.6); fit 2025 → 2024 (541): −0.005 ± 0.009 (t −0.5). MAE −0.011 ± 0.020 and −0.003 ± 0.017. The tier of the mean stays. Re-test only with a third season that agrees in sign. |
+ 
+ ### Offensive flex (added 2026-12-24 with SPEC D27)
+-The flex is a league's own scope (Crooked's scoring): its own sources, files and checks. Nothing here touches a
+-DL, LB, DB, K or DEF number. Registered live checks FX1 to FX3: `docs/status.md` §9. Full write-up:
++The flex is a league's own scope, in that league's scoring: its own sources, files and checks. Nothing here touches a
++DL, LB, DB, K or DEF number. Rows are in Crooked's scoring unless they say SADL. Registered live checks FX1 to FX3: `docs/status.md` §9. Full write-up:
+ `docs/research/flex.md`.
+ 
+ **Fitted on past seasons, checked out of season:** the swing line, swing² = a_pos + b_pos·μ (2024 and 2025
+@@ -173,6 +173,11 @@ Sleeper archives; each season's fit predicts the other's spread within 0.97 to 1
+ |---|---|---|---|---|
+ | Sleeper's flex projection against results | 2024, 2025, 2026 archives in Crooked's scoring; best 150 who played, by week | Within-week rank correlation 0.478, 0.483, 0.481 (± 0.03 to 0.04); waiver band (ranks 101–175) 0.229 and 0.240 | Recorded as the size of the problem | — |
+ | FantasyPros' flex ranking blended with the projection | 2026 weeks 1–15, players who kicked off after the list's last update | Blend − Sleeper +0.0128 ± 0.0049 (2 SE), ahead in 13 of 15 weeks; blend − experts +0.003 ± 0.006 | Adopted at the 60:40 prior with D27 | 6 live weeks settle (FX2) |
++| SADL: do Crooked's ranges hold in SADL's scoring? | 2021–26, players projected 5 or more | Real over stated spread RB 1.01, WR 1.04, TE 1.10; refitted in SADL points, 0.94 to 1.09 on the season left out | SADL gets its own line | FX1's margin excludes 1.00 |
++| SADL: experts' ranks and the tight-end bonus | 2021–26, 94 weeks | Mean result − number for TE: Sleeper −0.07 ± 0.35; blend +0.55 as built, +0.01 with the bonus added back (RB +0.13, WR −0.19) | Bonus added back | — |
++| SADL: blend against Sleeper alone within a position | Same | RB best 50 +0.002 ± 0.005; WR best 70 +0.011 ± 0.005; TE best 26 +0.007 ± 0.009 | 60:40 kept: never worse, and better at WR | FX2 |
++| SADL: is the superflex the second quarterback's? | 2026 weeks 1–15, every SADL roster: 155 roster-weeks with a second starting quarterback | He projects above the best RB/WR/TE left over in 89% (median gap 3.9 points), and then outscores him 67 ± 7% of the time, by 5.2 ± 2.0 points | The slot is his while he can play; not compared | A QB tab is built |
++| SADL: Sleeper's projection against results | 2024, 2025, 2026; best 150 who played | Within-week rank correlation 0.468, 0.467, 0.474; waiver band 0.25 to 0.27 | The page's note holds for both leagues | — |
+ | The IDP swing model (Poisson mix of the stat line) for flex | — | Not tried: the projection's size alone predicts the spread within 10% out of season | Not used | FX1's margin excludes 1.00 |
+ 
+ **Screened while adding team defenses (2026-11-25), by one analyst, not reproduced:**
+diff --git a/docs/research/flex.md b/docs/research/flex.md
+index 04a1996..449d224 100644
+--- a/docs/research/flex.md
++++ b/docs/research/flex.md
+@@ -103,7 +103,7 @@ Ordered by what I expect them to be worth for the toilet bowl, largest first. "U
+ 
+ ## 6. Known limits of the flex tab
+ - Weights are priors (60:40, equal within a kind). Nothing was fitted to flex results except the swing line.
+-- Only plain `FLEX` slots (RB/WR/TE). No SUPER_FLEX, no WR/RB-only flex, no QB.
++- `FLEX` slots (RB/WR/TE), and a SUPER_FLEX only as "the quarterback's" or "a FLEX" (section 8). No WR/RB-only flex, no QB.
+ - No UPGRADE badge: a bench is about byes and injuries weeks ahead, which one week's projection does not measure.
+ - A full roster means "you choose the drop": the model does not rank your bench across positions.
+ - No recap of last week's flex suggestions, no Stats page, and the FAAB line does not count flex claims.
+@@ -116,3 +116,17 @@ The scripts and saved responses were in the session's scratch folder and are cop
+ pages, to the `26-crooked` repository's working branch: `REGISTERED.md`, `sizing.py` (S1 to S3), `s4.py`,
+ `band.py`, `board.py` (an independent week-16 board: it agrees with the pipeline on all 442 players, the largest
+ difference 0.19 points on a player projected 0.5).
++
++## 8. SADL's tab (added the same day)
++The owner's point: a flex slot asks for the best RB, WR or TE not already in one of the dedicated slots, so the rule
++carries over. It does. SADL's RB, WR and TE slots are filled by the same rule, and five checks (one analyst; rows in
++`docs/methods-review.md`) said what else had to change:
++- **Tight-end bonus.** SADL pays half a point more per tight-end catch. Sleeper's lines carry it; no expert list knows of
++  it. Mapped straight onto SADL points, ranks left tight ends 0.55 points too low; mapped without the bonus, with each
++  player's own projected bonus added back, 0.01.
++- **Ranges.** Crooked's line fits RB and WR in SADL points but is 10% too narrow for TE, so SADL has its own.
++- **The blend** is never worse than Sleeper alone within a position, and better at WR.
++- **Superflex.** On SADL's own rosters (2026 weeks 1–15, 155 roster-weeks with a second starting quarterback) he
++  projected above the best RB, WR or TE left over in 89%, and then outscored him 67 ± 7% of the time. So the slot is his
++  while he can play, and the tab says so. It does not compare the two: about one time in ten that would change the answer,
++  and it needs quarterback numbers (the QB tab, `docs/status.md` §10).
+diff --git a/docs/status.md b/docs/status.md
+index 2f9f527..d32f157 100644
+--- a/docs/status.md
++++ b/docs/status.md
+@@ -319,18 +319,26 @@ Rules: `docs/eval-protocol.md`. One primary statistic each. Settled weeks only.
+     (t +1.6); fit 2025 → score 2024: −0.005 ± 0.009 (t −0.5); the MAE guardrail holds both ways. Not 2 SE better
+     in either direction, so the tier of the projected mean stays (`docs/methods-review.md`).
+ 
+-## 9. The offensive flex for Crooked (2026-12-24, owner request; SPEC D27)
++## 9. The offensive flex (2026-12-24, owner request; SPEC D27)
+ Owner request, 2026-12-24: "include flex for Kusch's league", more rankings and ways to rank, and ideas for
+ precision; "Crooked is very important because lower of the toilet bowl has a punishment" (weeks 16 and 17).
+ 
+-**Built** on branch `claude/flex-crooked` (from `main` at edbf397); not merged, not run live:
++**Crooked** (#32, merged 2026-12-24):
+ - [x] A league-owned flex stage (D27, `src/sadlidp/flex/`): `sleeper_flex` and `fp_flex`, Crooked's own scoring,
+   the lineup rule, the FLEX tab, its own files. Opt-in: `[leagues.crooked] flex = true`.
+ - [x] SADL and the shared consensus unchanged: offline, byte-identical with flex on or off; a flex failure costs
+   the tab alone (`tests/unit/test_flex_league.py`). 433 tests pass (405 before).
+ - [x] Run offline on the real week-16 responses saved 2026-12-24: 442 players, both sources ok, the same numbers as
+   an independent prototype.
+-- [ ] After merge: the first scheduled sync shows the tab. **Not yet seen running in Actions.**
++- [x] First live sync after the merge: the tab is on Crooked's page (450 players, 29 experts, both sources ok).
++
++**SADL** (owner, the same day: the flex rule "should be easily modifiable for sadl"):
++- [x] `[league] flex = true`: the same stage in SADL's scoring. A superflex with a quarterback who can play in it is
++  left out, otherwise it counts as a FLEX. Experts' ranks get the tight-end bonus added; SADL has its own ranges.
++- [x] SADL's DL, LB, DB and K parts are unchanged, and none of Crooked's 442 flex numbers moved (old code against new
++  on the same week-16 responses). 444 tests pass.
++- [x] Both tabs take injury tags from the projections, which are as fresh as the sync, not from the once-a-day players DB.
++- [ ] After merge: the first live sync shows the tab.
+ - [ ] Not built: QB; a flex recap and Stats page; flex claims in the FAAB line; matchup odds; ESPN, CBS, FFToday
+   and FantasyData as further flex voices (each after its own registered test). See `docs/research/flex.md`.
+ 
+@@ -359,6 +367,9 @@ analyst; two more tests by one analyst). Ledger rows: `docs/methods-review.md`,
+   none inside the window. Until fixed, press *Run workflow* after the inactive list on game days.
+ - [ ] On Sundays with an early international game the window closes at 09:15 ET, before the main slate's inactive
+   lists. Wanted: one window per kickoff slot.
++- [ ] DL, LB, DB, K: a player ruled out after the day's first sync stays playable on the page until the next day, because
++  the players DB is kept for the day. Sleeper's projection rows carry the current tag (7 of 2,763 RB/WR/TE rows differed
++  after two hours on 2026-12-24); the flex stage reads it there, the shared pipeline does not yet.
+ - [ ] No result is recorded for the checks registered for the week-13 checkpoint (2026-12-15).
+ 
+ **Season-end checkpoint agenda** (details and evidence: `docs/research/idea-sweep.md` §8):
+@@ -368,7 +379,7 @@ analyst; two more tests by one analyst). Ledger rows: `docs/methods-review.md`,
+ - [ ] Stated against realized odds by position, DB and K first.
+ - [ ] Chance to play for Questionable players (0.56 / 0.79 / 0.89 by last practice), shown and used in START odds.
+ - [ ] Shadow voices for 2027: the betting line for DEF; ESPN as a second flex projection (after its archive proof).
+-- [ ] A QB tab for Crooked (specified in the write-up).
++- [ ] A QB tab for Crooked (specified in the write-up); for SADL it would also settle the superflex (§9).
+ - [ ] A DEF spread that grows with the rating.
+ - [ ] Shadow flags: IDP first game back; Questionable flex.
+ 
+diff --git a/src/sadlidp/flex/__init__.py b/src/sadlidp/flex/__init__.py
+index 32e045e..f3a9496 100644
+--- a/src/sadlidp/flex/__init__.py
++++ b/src/sadlidp/flex/__init__.py
+@@ -1,10 +1,11 @@
+-"""The offensive flex (SPEC.md D27): RB, WR and TE for a league that starts a FLEX, in that league's own
++"""The offensive flex (SPEC.md D27): RB, WR and TE for a league that asks for it, in that league's own
+ scoring.
+ 
+ The shared consensus is computed once, in the primary league's scoring (D26). A flex number can't be shared
+ that way: SADL pays a full point per reception and a tight-end bonus, Crooked half a point. So the flex is a
+-league's own stage. It runs after that league's page has been rendered, only where `[leagues.<key>] flex =
+-true` and the league's roster has a FLEX slot, and it keeps every file under the league's week folder:
++league's own stage. It runs after that league's page has been rendered, only where the league's config table
++(`[leagues.<key>]`, or `[league]` for SADL) says `flex = true` and its roster starts an RB, WR or TE, and it keeps
++every file under the league's week folder (SADL's is `data/<season>/week<NN>/`):
+ 
+     data/leagues/<key>/<season>/week<NN>/flex/sources/<source>.json   each source's rows, frozen at kickoff
+     data/leagues/<key>/<season>/week<NN>/flex/frozen.json             each player's numbers at kickoff
+@@ -25,20 +26,39 @@ from __future__ import annotations
+ import traceback
+ from collections.abc import Callable
+ from datetime import datetime, timedelta
++from functools import cache
+ from pathlib import Path
+ 
+ from .. import storage
+-from ..positions import FLEX
++from ..pool import player_status
++from ..positions import FLEX, FLEX_POSITIONS
+ from ..sleeper import my_roster
+ from . import board as boardmod
+ from . import page
+ 
+-__all__ = ["refresh_actuals", "run", "run_guarded", "wanted"]
++__all__ = ["league_cfg", "refresh_actuals", "run", "run_guarded", "wanted"]
+ 
+ 
+ def wanted(table: dict | None, league: dict) -> bool:
+-    """Does this league get a FLEX tab: its config table says `flex = true` and its roster starts a FLEX."""
+-    return bool((table or {}).get("flex")) and FLEX in {str(p).upper() for p in league.get("roster_positions") or []}
++    """Does this league get a FLEX tab: its config table says `flex = true` and its roster starts an RB, WR or TE."""
++    slots = {str(p).upper() for p in league.get("roster_positions") or []}
++    return bool((table or {}).get("flex")) and bool(slots & {FLEX, *FLEX_POSITIONS})
++
++
++def league_cfg(cfg: dict, table: dict | None) -> dict:
++    """`cfg` with the league's own range numbers (`flex_swing` in its table) where it has any: how far a week swings
++    is measured in points, and a full point per catch makes bigger ones than half a point."""
++    own = (table or {}).get("flex_swing")
++    return {**cfg, "flex": {**(cfg.get("flex") or {}), "swing": own}} if own else cfg
++
++
++def with_todays_injuries(players: dict, rows: list | None) -> dict:
++    """`players` with each RB's, WR's and TE's injury tag as this sync's projection rows carry it. The players DB is
++    read once a day (Sleeper asks for no more), so on game day it can still say "Questionable" about a man ruled out
++    since: he has lost his projection, but the experts' list may still rank him, and he would be told to start."""
++    tags = {str(r.get("player_id")): r["player"]["injury_status"] for r in rows or []
++            if isinstance(r, dict) and "injury_status" in (r.get("player") or {})}  # fmt: skip
++    return {**players, **{pid: {**players[pid], "injury_status": tag} for pid, tag in tags.items() if pid in players}}
+ 
+ 
+ def refresh_actuals(base: Path, sleeper, season: int, week: int, sched, now: datetime) -> list[int]:
+@@ -65,13 +85,15 @@ def refresh_actuals(base: Path, sleeper, season: int, week: int, sched, now: dat
+ 
+ 
+ def run(view, cfg: dict, log: Callable[[str], None] = print, *, client, sleeper, season: int, week: int,
+-        now: datetime, players: dict, status_of, sched, crosswalk: dict | None, starters: list | None,
+-        live_stats, prewaiver: bool) -> dict:  # fmt: skip
++        now: datetime, players: dict, sched, crosswalk: dict | None, starters: list | None, live_stats,
++        prewaiver: bool) -> dict:  # fmt: skip
+     """Build one league's flex board and add its FLEX tab to the page data `render` just wrote. `view` is the
+     league's `sync.LeagueView` (its rosters, scoring and folder); `starters` my real lineup this week, as the
+     sync already read it (None when unknown). Two requests: Sleeper's flex projections and one FantasyPros page."""
+     lwdir = storage.week_dir(view.base, season, week)
+     fdir = lwdir / "flex"
++    players = with_todays_injuries(players, sleeper.flex_projections(season, week)[0])
++    status_of = cache(lambda pid: player_status(players.get(pid, {}), sched, week, now))
+     made = boardmod.build(fdir, view.sc, cfg, client=client, sleeper=sleeper, season=season, week=week, now=now,
+                           players=players, status_of=status_of, crosswalk=crosswalk, log=log)  # fmt: skip
+     me = my_roster(view.rosters, view.user_id)
+@@ -97,5 +119,6 @@ def run_guarded(view, cfg: dict, log: Callable[[str], None] = print, **kw) -> di
+         return run(view, cfg, log, **kw)
+     except Exception as e:
+         log(traceback.format_exc())
+-        log(f"sync: flex for league {view.key} failed ({type(e).__name__}: {e}); its page has no FLEX tab this sync")
++        name = view.key or "SADL"
++        log(f"sync: flex for league {name} failed ({type(e).__name__}: {e}); its page has no FLEX tab this sync")
+         return {"status": "failed", "reason": f"{type(e).__name__}: {e}"}
+diff --git a/src/sadlidp/flex/board.py b/src/sadlidp/flex/board.py
+index cea6994..ece85dc 100644
+--- a/src/sadlidp/flex/board.py
++++ b/src/sadlidp/flex/board.py
+@@ -108,6 +108,9 @@ def build(fdir: Path, sc: dict, cfg: dict, *, client, sleeper, season: int, week
+     def kickoff_of(pid: str) -> datetime | None:
+         return status_of(pid).kickoff
+ 
++    # SADL pays its tight ends an extra half point a catch, which no expert list knows about (used at the ranks below)
++    bonus_sc = {k: v for k, v in sc.items() if k.startswith("bonus_rec_")}
++    bonuses: dict[str, dict[str, float]] = {}
+     rank_sources: dict[str, tuple] = {}
+     for name, (module, kind) in FLEX_SOURCES.items():
+         table = src_cfg.get(name) or {}
+@@ -154,9 +157,13 @@ def build(fdir: Path, sc: dict, cfg: dict, *, client, sleeper, season: int, week
+             continue
+         board.values[name] = {pid: scoring.points(r.get("stats") or {}, sc) for pid, r in rows.items()
+                               if pid in eligible}  # fmt: skip
++        bonuses[name] = {pid: scoring.points(rows[pid].get("stats") or {}, bonus_sc) for pid in board.values[name]}
+         board.placeholders[name] = set(stored.get("no_projection_ids") or [])
+ 
+-    p_means = projection_means(board.values, board.groups)
++    # Ranks become points on the projections' scale without the league's catch bonus, and each player's own projected
++    # bonus is added back. Left in, it would give SADL's tight ends about half a point too little (D27).
++    bonus = projection_means(bonuses, board.groups)
++    p_means = {pid: v - bonus[pid] for pid, v in projection_means(board.values, board.groups).items()}
+     m_censor = int((cfg.get("censor") or {}).get("M", 10))
+     for name, (rows, universe, since, members) in rank_sources.items():
+ 
+@@ -166,8 +173,9 @@ def build(fdir: Path, sc: dict, cfg: dict, *, client, sleeper, season: int, week
+                     and (not st.locked if since is None else st.kickoff > since))  # fmt: skip
+ 
+         ranked = {pid: r for pid, r in rows.items() if pid in eligible}
+-        board.values[name], board.rank_detail[name] = rank_values(ranked, p_means, lambda pid: FLEX, universe,
+-                                                                 observed, m_censor, members)  # fmt: skip
++        mapped, board.rank_detail[name] = rank_values(ranked, p_means, lambda pid: FLEX, universe, observed, m_censor,
++                                                      members)  # fmt: skip
++        board.values[name] = {pid: v + bonus.get(pid, 0.0) for pid, v in mapped.items()}
+         censored = sum(1 for d in board.rank_detail[name].values() if d.get("censored"))
+         board.sources[name].update(censored=censored, mapped=len(board.values[name]) - censored)
+     if not any(board.values.values()):
+diff --git a/src/sadlidp/flex/lineup.py b/src/sadlidp/flex/lineup.py
+index 65ff0ac..386fbd9 100644
+--- a/src/sadlidp/flex/lineup.py
++++ b/src/sadlidp/flex/lineup.py
+@@ -12,6 +12,9 @@ The odds use each player's own predictive spread, sqrt(σ_μ² + swing²), exact
+ (roster.p_outscores). There is no UPGRADE at flex: a bench is a matter of byes and injuries weeks ahead, which
+ one week's projection does not measure.
+ 
++A SUPER_FLEX also takes a quarterback, and this tab has no quarterback numbers. `this_weeks_slots` settles it before
++the rule runs: the slot is the quarterback's while one who can play is in it, and a FLEX otherwise.
++
+ A player whose game has started is settled: if he is in your real lineup he keeps his slot, and if he is on
+ your bench he can no longer start. With no lineup known, every comparable player counts, on his number at
+ kickoff.
+@@ -20,12 +23,28 @@ kickoff.
+ from __future__ import annotations
+ 
+ import math
++from collections.abc import Callable
+ 
+ from ..pool import PlayerStatus
+-from ..positions import FLEX, FLEX_POSITIONS
++from ..positions import FLEX, FLEX_POSITIONS, SUPER_FLEX
+ from ..roster import p_outscores
+ 
+ 
++def this_weeks_slots(roster_positions: list | None, starters: list | None, pos: dict[str, str],
++                     can_play: Callable[[str], bool]) -> list[str]:  # fmt: skip
++    """The roster's slots with each SUPER_FLEX read as what it is this week: "QB" while your real lineup has a
++    quarterback there who can play, else FLEX (an RB, WR or TE is in it, nobody is, or its quarterback is out or on
++    bye). With no lineup known it is taken to be the quarterback's: in SADL's 2026 weeks 1 to 15 a second starting
++    quarterback projected above the best RB, WR or TE left over on 89% of rosters (docs/research/flex.md)."""
++    slots = [str(p).upper() for p in roster_positions or []]
++    for i, slot in enumerate(slots):
++        if slot == SUPER_FLEX:
++            pid = str(starters[i]) if starters and i < len(starters) else None
++            quarterback = pid is None or (pid != "0" and pid not in pos and can_play(pid))
++            slots[i] = "QB" if quarterback else FLEX
++    return slots
++
++
+ def slots_needed(roster_positions: list | None) -> tuple[dict[str, int], int]:
+     """({"RB": 2, "WR": 3, "TE": 1}, 1) for Crooked: its dedicated RB, WR and TE slots, and its FLEX slots."""
+     rp = [str(p).upper() for p in roster_positions or []]
+diff --git a/src/sadlidp/flex/page.py b/src/sadlidp/flex/page.py
+index 571a4de..0a01a68 100644
+--- a/src/sadlidp/flex/page.py
++++ b/src/sadlidp/flex/page.py
+@@ -15,7 +15,7 @@ from pathlib import Path
+ 
+ from .. import scoring, storage, weeklog
+ from ..pool import PlayerStatus, rostered_ids
+-from ..positions import FLEX, FLEX_POSITIONS, player_name
++from ..positions import FLEX, FLEX_POSITIONS, SUPER_FLEX, player_name
+ from ..schedule import Schedule
+ from ..sleeper import open_spots
+ from ..tiers import build_tiers, place
+@@ -93,9 +93,10 @@ def fragment(board: Board, fdir: Path, *, league: dict, rosters: list[dict], me:
+             panel_status[pid] = PlayerStatus(reasons, list(rec.get("flags", [])), st.kickoff, st.opponent)
+         elif st.locked and pid in cons:
+             panel_status[pid] = PlayerStatus(["locked"], list(st.flags), st.kickoff, st.opponent)
+-    spots = open_spots(me, league.get("roster_positions"))
+-    pnl = lineup.panel(me or {}, pos, cons, panel_status, order, league.get("roster_positions"), starters,
+-                       threshold, spots, sigma_out)  # fmt: skip
++    roster_positions = league.get("roster_positions")
++    spots = open_spots(me, roster_positions)
++    slots = lineup.this_weeks_slots(roster_positions, starters, pos, lambda pid: status_of(pid).comparable)
++    pnl = lineup.panel(me or {}, pos, cons, panel_status, order, slots, starters, threshold, spots, sigma_out)
+     badge_doc, tiers_doc = build_week_logs(fdir, {FLEX: pnl}, {FLEX: tiers}, cons, {FLEX: sigma_out}, kickoff_of,
+                                            now, prewaiver=prewaiver, claimed=claimed,
+                                            flags_of=lambda pid: status_of(pid).flags)  # fmt: skip
+@@ -192,5 +193,8 @@ def fragment(board: Board, fdir: Path, *, league: dict, rosters: list[dict], me:
+                for info in board.sources.values()]  # fmt: skip
+     note = {"rec": scoring.num(sc.get("rec")), "threshold": threshold, "swing": board.swing,
+             "experts": next((e for e in experts if e), None), "players": len(cons)}  # fmt: skip
++    read_as = [use for slot, use in zip(roster_positions or [], slots, strict=True) if str(slot).upper() == SUPER_FLEX]
++    if read_as:  # the page says who fills the superflex this week: a quarterback, or this list
++        note["super_flex"] = read_as[0]
+     return {"positions": positions, "mine": mine, "sigma_out": sigma_out, "note": note,
+             "sources": {name: footer_info(info) for name, info in board.sources.items()}}  # fmt: skip
+diff --git a/src/sadlidp/positions.py b/src/sadlidp/positions.py
+index b7f9f89..dfdfbe4 100644
+--- a/src/sadlidp/positions.py
++++ b/src/sadlidp/positions.py
+@@ -25,6 +25,7 @@ ROOM_SLOTS = (K, DEF)  # no position limit: roster room decides an add (§6.7)
+ # are in the league's own scoring and belong to that league alone (flex/), so the shared consensus never sees it.
+ FLEX = "FLEX"
+ FLEX_POSITIONS = ("RB", "WR", "TE")
++SUPER_FLEX = "SUPER_FLEX"  # SADL's: an RB, WR, TE or quarterback (flex/lineup.py `this_weeks_slots`)
+ PAGE_SLOTS = SLOTS + (FLEX,)  # every slot a page can show, in page order
+ # Evaluation pool sizes per group (SPEC §6.8, §6.5): the best `pool` by prediction among those who played,
+ # `top` for the top-k hit rate, `min_cover` pool players a source must cover in a position-week to count.
+diff --git a/src/sadlidp/replay.py b/src/sadlidp/replay.py
+index 17a672e..7e96f18 100644
+--- a/src/sadlidp/replay.py
++++ b/src/sadlidp/replay.py
+@@ -127,7 +127,8 @@ def replay_week(
+         "sources": sources_cfg,
+         "backfill": {**(cfg.get("backfill") or {}), "budget_s": 0},
+         "leagues": {},
+-    }  # a replay rebuilds the primary league's page only (D26)
++        "league": {**cfg["league"], "flex": False},
++    }  # a replay rebuilds the primary league's page only (D26), without its FLEX tab: flex/ keeps its own records (D27)
+     lid = league["league_id"]
+     routes = {
+         f"{V1}/state/nfl": {"season": str(season), "season_type": "regular", "week": week, "display_week": week},
+diff --git a/src/sadlidp/site/build.py b/src/sadlidp/site/build.py
+index 772a907..4ef8439 100644
+--- a/src/sadlidp/site/build.py
++++ b/src/sadlidp/site/build.py
+@@ -363,8 +363,8 @@ def build_site(data_dir: Path | str = "data", site_dir: Path | str = "site", cfg
+         results, provisional = final_results(wdir if primary else storage.week_dir(shared, season, week_of(wdir)), sc)
+         if results is None:
+             return data, None
+-        if not primary:
+-            results = {**results, **flex_results(wdir, sc)}
++        flex = flex_results(wdir, sc)  # a two-way player: SADL's own line for him first, an extra league's flex line
++        results = {**flex, **results} if primary else {**results, **flex}
+         overlay_results(data, results)
+         return data, {"provisional": provisional}
+ 
+diff --git a/src/sadlidp/site/templates/index.html.j2 b/src/sadlidp/site/templates/index.html.j2
+index d3aa75e..53bfcae 100644
+--- a/src/sadlidp/site/templates/index.html.j2
++++ b/src/sadlidp/site/templates/index.html.j2
+@@ -374,7 +374,9 @@
+ {{ card_close(p) }}
+             {% else %}<li class="item"><div class="row"><span class="sub">No {{ slot }} rostered</span></div></li>{% endfor %}
+           </ul>
+-          {% if slot == 'FLEX' %}<p class="note">"Start at" is the lineup with the highest total of projected points. Where two of your players are within a point or two, the choice is close to a coin flip: tap them and compare their ranges.</p>{% endif %}
++          {% if slot == 'FLEX' %}<p class="note">"Start at" is the lineup with the highest total of projected points. Where two of your players are within a point or two, the choice is close to a coin flip: tap them and compare their ranges.
++            {%- if d.flex and d.flex.super_flex == 'QB' %} Your superflex is left out: a quarterback has it, and quarterbacks aren't ranked here. (In this league a second starting quarterback projects above the best RB, WR or TE left over about 9 times in 10.)
++            {%- elif d.flex and d.flex.super_flex %} Your superflex counts as a FLEX here: no quarterback who can play is in it.{% endif %}</p>{% endif %}
+           {% if m.starter_locked %}<p class="note">Your {{ slot }} starter's game has started, so suggestions here are for reference.</p>{% endif %}
+           {% for b in m.byes or [] %}<p class="note">Bye ahead: {{ b.name }} ({{ b.team }}) has a bye in week {{ b.week }}.</p>{% endfor %}
+           {% for s in m.suggestions %}{{ move(slot, m, s, true) }}{% endfor %}
+@@ -407,7 +409,7 @@
+           {%- endif %}, last season 0.01), so treat these tiers as rough. Tap a DB to see his snap share and form; they say more than a point or two of projection. <a class="pad" href="stats.html#season">More</a></p>
+         {%- endif %}
+         {% if slot == 'FLEX' -%}
+-        <p class="note dbnote">RB, WR and TE in one list, in this league's own scoring. Projections order the best 150 flex players fairly well (rank correlation 0.48 in each of 2024, 2025 and 2026) but waiver-level players only weakly (0.23 to 0.24 in 2024 and 2025): a waiver player projected 1 to 2 points above another outscored him 60% of the time, and 2 to 3 points above, 65%. Treat these tiers as rough.</p>
++        <p class="note dbnote">RB, WR and TE in one list, in this league's own scoring. Projections order the best 150 flex players fairly well (rank correlation about 0.47 to 0.48 in 2024, 2025 and 2026) but waiver-level players only weakly (0.21 to 0.27): a waiver player projected 1 to 2 points above another outscored him about 60% of the time, and 2 to 3 points above, about 65%. Treat these tiers as rough.</p>
+         {%- endif %}
+         {% if slot == 'K' and d.kicker and d.kicker.one_point_edge -%}
+         <p class="note dbnote">Kickers are hard to tell apart. With a typical game-to-game swing of {{ '%.1f'|format(d.kicker.swing or d.kicker.sigma_out) }} points, a kicker projected 1 point higher outscores the other only about {{ (d.kicker.one_point_edge * 100)|round|int }}% of the time, so treat these tiers as rough.
+diff --git a/src/sadlidp/sleeper.py b/src/sadlidp/sleeper.py
+index ce10f44..a8127b6 100644
+--- a/src/sadlidp/sleeper.py
++++ b/src/sadlidp/sleeper.py
+@@ -27,6 +27,7 @@ class Sleeper:
+     def __init__(self, client: Client, cache_dir: Path | str = ".cache"):
+         self.client = client
+         self.cache_dir = Path(cache_dir)
++        self._flex: dict[tuple[int, int], tuple] = {}  # (season, week) -> the flex projections' answer
+ 
+     def _required(self, label: str, url: str):
+         r = self.client.get(url)
+@@ -93,7 +94,12 @@ class Sleeper:
+         return self._optional(f"{API}/projections/nfl/{season}/{week}?season_type=regular&{DEF_POSITIONS_QUERY}")
+ 
+     def flex_projections(self, season: int, week: int):
+-        return self._optional(f"{API}/projections/nfl/{season}/{week}?season_type=regular&{FLEX_POSITIONS_QUERY}")
++        """RB, WR and TE. Every league's flex stage reads the same answer, so one sync asks Sleeper for it once."""
++        key = (season, week)
++        if key not in self._flex:
++            url = f"{API}/projections/nfl/{season}/{week}?season_type=regular&{FLEX_POSITIONS_QUERY}"
++            self._flex[key] = self._optional(url)
++        return self._flex[key]
+ 
+     def stats(self, season: int, week: int):
+         """Weekly actual stats for every player, as {player_id: stats}."""
+diff --git a/src/sadlidp/sync.py b/src/sadlidp/sync.py
+index debc397..d42d46c 100644
+--- a/src/sadlidp/sync.py
++++ b/src/sadlidp/sync.py
+@@ -18,7 +18,7 @@ equals the primary league's on every key its groups' lines carry. An extra leagu
+ the primary league's files, page or banners.
+ 
+ The offensive flex (D27) is not part of that one consensus: RB, WR and TE are scored differently in every
+-league, so a league that asks for it (`[leagues.<key>] flex = true`) gets its own flex stage after its page is
++league, so a league that asks for it (`flex = true` in its config table) gets its own flex stage after its page is
+ rendered (flex/), in its own scoring and with its own files. Nothing above that call knows flex exists.
+ """
+ 
+@@ -1344,7 +1344,8 @@ def run_sync(
+         )
+         return my_matchup.get("starters")
+ 
+-    render(LeagueView(None, league, settings, user_id, rosters, page_slots, data_dir, sc), warnings)
++    primary = LeagueView(None, league, settings, user_id, rosters, page_slots, data_dir, sc)
++    my_starters = render(primary, warnings)
+     backfilled = shared["backfilled"]
+     live_stats = shared["live"][0]
+     settles = sched.settles_at(week)
+@@ -1367,6 +1368,19 @@ def run_sync(
+     storage.write_json(wdir / "players.json", {"schema_version": 1, "players": week_players})
+     storage.write_json(season_dir / "schedule.json", sched.to_json())
+ 
++    from . import flex as flexmod  # imported here, not at the top: flex/ builds on this module's helpers
++
++    def flex_tab(view: LeagueView, table: dict | None, starters: list | None) -> dict | None:
++        """The league's own FLEX tab, in its own scoring (D27), added to the page just rendered; None: not asked for."""
++        if not flexmod.wanted(table, view.league):
++            return None
++        return flexmod.run_guarded(
++            view, flexmod.league_cfg(cfg, table), log, client=client, sleeper=sleeper, season=season, week=week,
++            now=now, players=players, sched=sched, crosswalk=xwalk, starters=starters, live_stats=live_stats,
++            prewaiver=bool(window and window.kind == "pre-waiver"))  # fmt: skip
++
++    flex_tab(primary, cfg.get("league"), my_starters)
++
+     # each extra league (D26): its own page from the same consensus; a failure stays with that league
+     extra: dict[str, dict] = {}
+     for key, table in (cfg.get("leagues") or {}).items():
+@@ -1382,13 +1396,9 @@ def run_sync(
+             page_warnings = [t for g, t in tagged if g is None or g in view.groups]
+             starters = render(view, page_warnings)
+             extra[key] = {"status": "rendered", "slots": list(view.slots), "warnings": page_warnings}
+-            from . import flex as flexmod  # imported here, not at the top: flex/ builds on this module's helpers
+-
+-            if flexmod.wanted(table, view.league):  # the league's own FLEX tab, in its own scoring (D27)
+-                extra[key]["flex"] = flexmod.run_guarded(
+-                    view, cfg, log, client=client, sleeper=sleeper, season=season, week=week, now=now,
+-                    players=players, status_of=status_of, sched=sched, crosswalk=xwalk, starters=starters,
+-                    live_stats=shared["live"][0], prewaiver=bool(window and window.kind == "pre-waiver"))  # fmt: skip
++            flex_info = flex_tab(view, table, starters)
++            if flex_info is not None:
++                extra[key]["flex"] = flex_info
+         except Exception as e:  # a failing extra league never touches the primary league's files or page
+             log(traceback.format_exc())
+             extra[key] = {"status": "failed", "reason": f"{type(e).__name__}: {e}"}
+diff --git a/tests/unit/test_flex_league.py b/tests/unit/test_flex_league.py
+index 50e6a11..a77e394 100644
+--- a/tests/unit/test_flex_league.py
++++ b/tests/unit/test_flex_league.py
+@@ -262,10 +262,22 @@ def test_flex_costs_two_requests_a_sync_and_reads_my_lineup_from_the_sync(tmp_pa
+     assert cards[CORUM]["starts"] == "RB" and cards[MARKS]["starts"] is None
+ 
+ 
+-def test_a_league_without_a_flex_slot_is_never_given_one():
++def test_a_player_ruled_out_since_the_players_db_was_read_is_not_started(tmp_path):
++    """Sleeper's players DB, read once a day, still calls LaPorta questionable. Today's projections say he is out and
++    have no number for him, but the experts' list still ranks him: on that alone he would start, Kelce being on bye."""
++    routes = flex_routes()
++    row = next(r for r in routes[FLEX_ROUTE] if r["player_id"] == LAPORTA)
++    row["player"]["injury_status"], row["stats"] = "Out", {}
++    routes[f"{V1}/players/nfl"][LAPORTA]["injury_status"] = "Questionable"
++    run_sync(CFG_ON, tmp_path / "data", tmp_path / "c", NOW, client=FlexClient(routes), log=lambda m: None)
++    laporta = {p["id"]: p for p in page_of(tmp_path / "data")["my_idps"]["FLEX"]["players"]}[LAPORTA]
++    assert laporta["mu"] is not None and laporta["unavailable"] == ["Out"] and laporta["starts"] is None
++
++
++def test_a_league_gets_the_tab_only_if_it_asks_and_starts_an_rb_wr_or_te():
+     assert flex.wanted({"flex": True}, CROOKED) and not flex.wanted({}, CROOKED) and not flex.wanted(None, CROOKED)
+-    superflex = {"roster_positions": ["QB", "RB", "WR", "TE", "SUPER_FLEX", "K", "BN"]}
+-    assert not flex.wanted({"flex": True}, superflex)  # only a plain FLEX (RB/WR/TE) slot is modelled
++    assert flex.wanted({"flex": True}, {"roster_positions": ["QB", "RB", "WR", "TE", "SUPER_FLEX", "K", "BN"]})  # SADL
++    assert not flex.wanted({"flex": True}, {"roster_positions": ["QB", "SUPER_FLEX", "K", "DL", "LB", "DB", "BN"]})
+ 
+ 
+ def test_past_weeks_flex_lines_are_saved_twice_and_read_in_league_points(tmp_path):
+diff --git a/tests/unit/test_flex_lineup.py b/tests/unit/test_flex_lineup.py
+index 03741e4..0b54e02 100644
+--- a/tests/unit/test_flex_lineup.py
++++ b/tests/unit/test_flex_lineup.py
+@@ -48,6 +48,19 @@ def test_roster_slots_and_the_real_lineup_are_read_from_sleeper():
+     assert lineup.real_lineup(RP, None) is None and lineup.real_lineup(RP, []) is None
+ 
+ 
++def test_a_superflex_is_the_quarterbacks_while_one_who_can_play_is_in_it():
++    sadl, pos = ["QB", "RB", "WR", "TE", "SUPER_FLEX", "K"], {"r1": "RB", "r2": "RB", "w1": "WR", "t1": "TE"}
++
++    def read(last, can_play=lambda pid: True):
++        starters = None if last is None else ["q1", "r1", "w1", "t1", last, "k"]
++        return lineup.this_weeks_slots(sadl, starters, pos, can_play)[4]
++
++    assert read("q2") == "QB" and read(None) == "QB"  # a quarterback has it; no lineup known: taken to be his
++    assert read("r2") == FLEX and read("0") == FLEX  # a back has it; nobody does
++    assert read("q2", can_play=lambda pid: pid != "q2") == FLEX  # its quarterback is out or on bye
++    assert lineup.this_weeks_slots(RP, None, pos, lambda pid: True) == RP  # a league without one: unchanged
++
++
+ def test_the_greedy_lineup_has_the_highest_total_of_any_legal_lineup():
+     rng = random.Random(27)
+     for _ in range(300):
+diff --git a/tests/unit/test_flex_sadl.py b/tests/unit/test_flex_sadl.py
+new file mode 100644
+index 0000000..9f5b60c
+--- /dev/null
++++ b/tests/unit/test_flex_sadl.py
+@@ -0,0 +1,182 @@
++"""SADL's own FLEX tab (D27, added 2026-12-24), end to end and offline: the primary league asks for it with
++`[league] flex = true`. The page gains the tab and nothing else changes; the numbers are in SADL's points,
++tight-end bonus included; a quarterback in the superflex keeps it; both leagues share one Sleeper request; a flex
++failure costs the tab alone. The players are test_flex_league.py's (real week-16 lines, relabelled as week 5)."""
++
++import copy
++import json
++import shutil
++from pathlib import Path
++
++import pytest
++from test_flex_league import (
++    BOSTON,
++    CFG_ON,
++    CORUM,
++    FLOWERS,
++    FP_URL,
++    KELCE,
++    LAPORTA,
++    MY_FLEX,
++    PAGE,
++    PROJ,
++    TUCKER,
++    TUCKER_LINE,
++    WILLIAMS,  # fmt: skip
++    WILSON,
++    FlexClient,
++    flex_routes,
++)
++from test_leagues import CFG_ONE, files
++from test_sync_site import LEAGUE, LID, NOW, ROSTERS
++
++from sadlidp import flex, scoring
++from sadlidp.config import load_config
++from sadlidp.replay import replay_week
++from sadlidp.site.build import build_all
++from sadlidp.sleeper import API, V1
++from sadlidp.sync import run_sync
++
++SWING = load_config(Path(__file__).parents[2] / "config" / "sadl.toml")["league"]["flex_swing"]
++CFG_SADL = {**CFG_ONE, "league": {**CFG_ONE["league"], "flex": True, "flex_swing": SWING}}
++CFG_BOTH = {**CFG_SADL, "leagues": CFG_ON["leagues"]}
++SC = LEAGUE["scoring_settings"]
++PPR_URL = "https://www.fantasypros.com/nfl/rankings/ppr-flex.php"
++QB = {"position": "QB", "fantasy_positions": ["QB"], "status": "Active", "active": True, "injury_status": None}
++#            QB    RB      RB        WR       WR      TE       SUPER_FLEX K  DL  LB  DB
++LINEUP = ["qb1", TUCKER, WILLIAMS, FLOWERS, WILSON, LAPORTA, "qb2", "0", "0", "0", "0"]
++
++
++def sadl_routes(starters=LINEUP, qb2_team="BUF", **over) -> dict:
++    """The two-league flex world where I also roster its RBs, WRs and TEs, and two quarterbacks, in SADL."""
++    r = flex_routes()
++    r[f"{V1}/players/nfl"].update(qb1={**QB, "team": "BUF"}, qb2={**QB, "team": qb2_team})
++    rosters = copy.deepcopy(ROSTERS)
++    rosters[0]["players"] = [*rosters[0]["players"], *MY_FLEX, "qb1", "qb2"]
++    r[f"{V1}/league/{LID}/rosters"] = rosters
++    r[f"{V1}/league/{LID}/matchups/5"] = [{"roster_id": rosters[0]["roster_id"], "starters": starters}]
++    r[PPR_URL] = PAGE.replace('"scoring": "HALF"', '"scoring": "PPR"')
++    r.update(over)
++    return r
++
++
++def sync(cfg, data: Path, **kw) -> tuple[dict, FlexClient]:
++    client = FlexClient(sadl_routes(**kw))
++    assert run_sync(cfg, data, data.parent / f"c-{data.name}", NOW, client=client, log=lambda m: None).synced
++    return json.loads((data / "2026" / "week05" / "consensus.json").read_text()), client
++
++
++@pytest.fixture(scope="module")
++def worlds(tmp_path_factory):
++    tmp = tmp_path_factory.mktemp("sadlflex")
++    return tmp, sync(CFG_ONE, tmp / "off")[0], sync(CFG_SADL, tmp / "on")[0]
++
++
++def mine(page: dict) -> dict[str, dict]:
++    return {p["id"]: p for p in page["my_idps"]["FLEX"]["players"]}
++
++
++def test_sadls_page_gains_the_tab_and_every_other_number_stays(worlds):
++    tmp, was, now = worlds
++    off, on = files(tmp / "off"), files(tmp / "on")
++    assert {k for k in off if off[k] != on[k]} == {"2026/week05/consensus.json"}
++    assert all(k.startswith("2026/week05/flex/") for k in set(on) - set(off))
++    for part in ("positions", "my_idps"):
++        assert "FLEX" not in was[part] and {k: v for k, v in now[part].items() if k != "FLEX"} == was[part]
++    assert {k: v for k, v in now["sources"].items() if v.get("group") != "flex"} == was["sources"]
++
++
++def test_the_numbers_are_sadls_points_with_the_tight_end_bonus(worlds):
++    page = worlds[2]
++    te = next(r["stats"] for r in PROJ if r["player_id"] == LAPORTA)
++    parts = {p["source"]: p for p in mine(page)[LAPORTA]["breakdown"]["parts"]}
++    assert parts["Sleeper"]["pts"] == pytest.approx(scoring.points(te, SC), abs=0.01)
++    assert scoring.points(te, SC) - scoring.points(te, {**SC, "bonus_rec_te": 0}) == pytest.approx(0.5 * te["rec"])
++    assert page["flex"]["rec"] == 1.0 and page["flex"]["swing"]["a"] == SWING["a"]  # SADL's own range numbers
++
++
++def test_a_rank_is_read_without_the_bonus_which_is_then_added_back(worlds, tmp_path):
++    """The experts' list knows nothing of SADL's bonus: with it, each tight end's rank is worth exactly his own
++    projected bonus more than without it, and no RB or WR moves."""
++    plain = {**LEAGUE, "scoring_settings": {**SC, "bonus_rec_te": 0.0}}
++    sync(CFG_SADL, tmp_path / "plain", **{f"{V1}/league/{LID}": plain})
++    a, b = (json.loads((d / "2026/week05/flex/frozen.json").read_text())["players"]
++            for d in (tmp_path / "plain", worlds[0] / "on"))  # fmt: skip
++    rec = {r["player_id"]: r["stats"].get("rec", 0) for r in PROJ}
++    ranked = [pid for pid in a if "fp_flex" in a[pid]["parts"]]
++    assert {a[pid]["pos"] for pid in ranked} == {"RB", "WR", "TE"}
++    for pid in ranked:
++        bonus = 0.5 * rec[pid] if a[pid]["pos"] == "TE" and "sleeper_flex" in a[pid]["parts"] else 0.0
++        assert b[pid]["parts"]["fp_flex"] - a[pid]["parts"]["fp_flex"] == pytest.approx(bonus, abs=0.002), pid
++
++
++def test_a_quarterback_in_the_superflex_keeps_it(worlds, tmp_path):
++    starts = {pid: p["starts"] for pid, p in mine(worlds[2]).items() if p["starts"]}
++    assert sorted(starts.values()) == ["RB", "RB", "TE", "WR", "WR"] and starts[LAPORTA] == "TE"
++    assert starts.get(KELCE) is None and worlds[2]["flex"]["super_flex"] == "QB"  # Kelce is on bye
++    site = tmp_path / "site"
++    build_all(worlds[0] / "on", site, CFG_SADL)
++    html = (site / "index.html").read_text()
++    assert 'id="panel-FLEX"' in html and "Your superflex is left out" in html
++
++
++def test_a_superflex_without_a_quarterback_who_can_play_is_a_flex(tmp_path):
++    with_receiver = [*LINEUP[:6], BOSTON, *LINEUP[7:]]
++    for name, kw in (("receiver", {"starters": with_receiver}), ("bye", {"qb2_team": "KC"})):
++        page, _ = sync(CFG_SADL, tmp_path / name, **kw)
++        starts = sorted(p["starts"] for p in mine(page).values() if p["starts"])
++        assert starts == ["FLEX", "RB", "RB", "TE", "WR", "WR"] and page["flex"]["super_flex"] == "FLEX", name
++
++
++def test_both_leagues_share_one_sleeper_request(tmp_path):
++    _, client = sync(CFG_BOTH, tmp_path / "both")
++    asked = [u for u in client.calls if "position[]=RB" in u or "-flex.php" in u]
++    assert sorted(u.split("?")[0] for u in asked) == [f"{API}/projections/nfl/2026/5", FP_URL, PPR_URL]
++    crooked = json.loads((tmp_path / "both/leagues/crooked/2026/week05/consensus.json").read_text())
++    assert crooked["flex"]["rec"] == 0.5 and "super_flex" not in crooked["flex"]
++    assert mine(crooked)[CORUM]["mu"] < mine(json.loads(
++        (tmp_path / "both/2026/week05/consensus.json").read_text()))[CORUM]["mu"]  # fmt: skip
++
++
++def test_a_past_weeks_page_scores_the_flex_players_in_sadls_points(worlds, tmp_path):
++    data, site = tmp_path / "data", tmp_path / "site"
++    shutil.copytree(worlds[0] / "on", data)
++    wk = data / "2026" / "week05"
++    defender = worlds[2]["positions"]["DB"]["tiers"][0]["players"][0]["id"]
++
++    def save(path, stats):
++        path.write_text(json.dumps({"week": 5, "captured_at": "2026-10-20T12:00:00+00:00", "stats": stats}))
++
++    def past() -> dict:
++        build_all(data, site, CFG_SADL)
++        page = json.loads((site / "data-2026-05.json").read_text())
++        db = next(p for p in page["positions"]["DB"]["tiers"][0]["players"] if p["id"] == defender)
++        return {**{pid: p["result"] for pid, p in mine(page).items()}, defender: db["result"]}
++
++    save(wk / "actuals.json", {defender: {"gp": 1.0, "idp_tkl_solo": 4.0}})
++    frozen = json.loads((wk / "flex" / "frozen.json").read_text())
++    frozen["players"][defender] = {}  # a two-way player: the flex tab lists him too
++    (wk / "flex" / "frozen.json").write_text(json.dumps(frozen))
++    (data / "2026" / "week06").mkdir()
++    (data / "2026" / "week06" / "consensus.json").write_text(json.dumps({**worlds[2], "week": 6}))
++    before = past()  # the flex results aren't saved yet: said so, and SADL's own line for the defender stands
++    assert before[TUCKER]["state"] == "unavailable" and before[defender]["state"] == "final"
++    save(wk / "flex" / "actuals.json", {TUCKER: TUCKER_LINE})
++    after = past()
++    assert after[TUCKER] == {"pts": pytest.approx(scoring.points(TUCKER_LINE, SC)), "state": "final"}
++    assert after[WILSON]["state"] == "dnp" and after[defender] == before[defender]
++
++
++def test_a_failure_costs_sadls_tab_alone(worlds, tmp_path, monkeypatch):
++    monkeypatch.setattr(flex.page, "fragment", lambda *a, **kw: 1 / 0)
++    page, _ = sync(CFG_SADL, tmp_path / "broken")
++    assert page == worlds[1]  # the page as it is without the tab
++
++
++def test_a_rebuilt_week_asks_for_no_flex(worlds, tmp_path):
++    data = tmp_path / "data"
++    sync(CFG_ONE, data)
++    out = replay_week(CFG_SADL, data, 2026, 5, [], FlexClient(sadl_routes()).routes[f"{V1}/players/nfl"],
++                      log=lambda m: None)  # fmt: skip
++    page = json.loads(out.read_text())
++    assert "FLEX" not in page["positions"] and not any("flex" in w.lower() for w in page["warnings"])
+diff --git a/tests/unit/test_sync_site.py b/tests/unit/test_sync_site.py
+index ef2e763..a152d08 100644
+--- a/tests/unit/test_sync_site.py
++++ b/tests/unit/test_sync_site.py
+@@ -21,6 +21,7 @@ from sadlidp.sync import run_sync
+ ROOT = Path(__file__).parents[2]
+ FIXTURES = ROOT / "tests" / "fixtures"
+ CFG = load_config(ROOT / "config" / "sadl.toml")
++CFG["league"].pop("flex", None)  # the shared pipeline alone: SADL's own FLEX tab (D27) is tested in test_flex_sadl.py
+ # the LB and DB miss terms are off in the config (2026-11-17); tests of the term's machinery switch them on
+ CFG_MISS = {**CFG, "form": {**CFG["form"], "miss": {"DL": 0.45, "LB": 0.40, "DB": 0.20}}}
+ CFG_PLAIN = {**CFG, "form": {**CFG["form"], "enabled": False}}  # the consensus alone: no form from the week-4 snaps
+-- 
+2.43.0
+
