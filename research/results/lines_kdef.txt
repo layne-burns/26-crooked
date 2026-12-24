@@ -1,0 +1,22 @@
+line rows 3360 | duplicate team-weeks: 0 | sanity: favourites' mean implied 34.0 max, 22.3 mean
+K/DEF rows 5568 | with a line: {'DEF': 0.999, 'K': 0.999}
+
+DEF: 2814 rows, 94 weeks | all-season line: result = +12.67 + 0.29 x projection -0.334 x opp
+  correlation of the projection with opp: -0.87 (how much of the line Sleeper already uses)
+  level: rho(projection) 0.264, rho(fitted with lines) 0.280, rho(blend now) 0.264
+  PRIMARY  projection + lines - projection       +0.0160 +/- 0.0124  (t +2.6, 94 weeks; by season: 2021: +0.002, 2022: +0.022, 2023: +0.026, 2024: -0.002, 2025: +0.021, 2026: +0.027)
+  inside the blend (0.6 x fitted + 0.4 x experts) +0.0135 +/- 0.0089  (t +3.0, 94 weeks; by season: 2021: +0.005, 2022: +0.019, 2023: +0.016, 2024: +0.006, 2025: +0.016, 2026: +0.018)
+  the line alone - projection                    +0.0159 +/- 0.0151  (t +2.1, 94 weeks; by season: 2021: +0.002, 2022: +0.024, 2023: +0.028, 2024: -0.010, 2025: +0.017, 2026: +0.033)
+  best 1 by fitted - best 1 by projection: +0.11 +/- 0.96 points per pick (94 weeks)
+  best 3 by fitted - best 3 by projection: -0.33 +/- 0.54 points per pick (94 weeks)
+  streaming (under 50% rostered): best pick by fitted - by projection: +0.89 +/- 1.20 points a week (94 weeks)
+
+K: 2750 rows, 94 weeks | all-season line: result = +3.76 + 0.29 x projection +0.084 x own +0.645 x indoor
+  correlation of the projection with own: +0.65 (how much of the line Sleeper already uses)
+  level: rho(projection) 0.109, rho(fitted with lines) 0.131, rho(blend now) 0.119
+  PRIMARY  projection + lines - projection       +0.0219 +/- 0.0244  (t +1.8, 94 weeks; by season: 2021: +0.033, 2022: +0.015, 2023: -0.042, 2024: +0.091, 2025: +0.061, 2026: -0.021)
+  inside the blend (0.6 x fitted + 0.4 x experts) +0.0124 +/- 0.0134  (t +1.9, 94 weeks; by season: 2021: +0.016, 2022: +0.009, 2023: -0.016, 2024: +0.037, 2025: +0.031, 2026: +0.000)
+  the line alone - projection                    +0.0004 +/- 0.0306  (t +0.0, 94 weeks; by season: 2021: +0.003, 2022: -0.049, 2023: -0.013, 2024: +0.115, 2025: +0.005, 2026: -0.048)
+  best 1 by fitted - best 1 by projection: -0.30 +/- 1.22 points per pick (94 weeks)
+  best 3 by fitted - best 3 by projection: +0.38 +/- 0.57 points per pick (94 weeks)
+  streaming (under 50% rostered): best pick by fitted - by projection: +0.40 +/- 0.98 points a week (94 weeks)

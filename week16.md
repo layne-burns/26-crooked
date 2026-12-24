@@ -43,3 +43,14 @@ Among starters, projections order players fairly well (rank correlation 0.48 wit
 three seasons). Among waiver-level players they barely do (0.23). A typical miss is 5 points. So the board is
 good for "is anyone on waivers clearly better than my starter?" (no) and poor for splitting two players a point
 apart. See `research/flex-and-precision.md`.
+
+## Added 2026-12-24, evening (from the idea sweep)
+
+- **Defense.** Ordering this week's defenses by Sleeper's projection plus the betting line (the opponent's implied
+  points) puts Houston first and Minnesota second; by Sleeper alone Minnesota is first. Keep Minnesota. Kansas City
+  is 24th to 25th either way.
+- **Week 17, looking ahead.** Kansas City (3rd by Sleeper, 5th with the line) and Minnesota (6th, 8th) are about
+  level; no free defense is better than either. Sean Tucker's projection falls to under a point. Two bench spots
+  hold players with no projection in either week and can be used for anything.
+- **How much any of this is worth.** One projected point is about 1.3 percentage points of win probability in
+  Crooked. The whole write-up is `research/idea-sweep.md`.
